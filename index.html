@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>RWACONNECT</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gray-100">
+  <div id="app" class="max-w-2xl mx-auto p-4">
+    <div class="flex justify-between items-center mb-4">
+      <h1 class="text-3xl font-bold text-blue-600" data-en="RWACONNECT" data-rw="RWACONNECT"></h1>
+      <div>
+        <button onclick="setLang('en')" class="px-2 py-1 bg-blue-500 text-white rounded text-sm">EN</button>
+        <button onclick="setLang('rw')" class="px-2 py-1 bg-gray-500 text-white rounded text-sm">RW</button>
+      </div>
+    </div>
+
+    <!-- Auth + Profile -->
+    <div id="auth-box" class="bg-white p-4 rounded shadow mb-4 text-center">
+      <img id="profile-pic" src="" class="w-20 h-20 rounded-full mx-auto mb-2 hidden border-4 border-blue-500" alt="profile">
+      <p id="user-info" class="font-semibold"></p>
+      <button id="login-btn" class="mt-2 px-4 py-2 bg-blue-600 text-white rounded"></button>
+      <button id="settings-btn" class="mt-2 ml-2 px-4 py-2 bg-gray-500 text-white rounded hidden" data-en="Settings" data-rw="Igenamiterere"></button>
+    </div>
+
+    <!-- Post Box -->
+    <div id="post-box" class="bg-white p-4 rounded shadow mb-4 hidden">
+      <h2 class="font-bold mb-2" data-en="📝 Create Post" data-rw="📝 Tanga Inkuru"></h2>
+      <input id="post-title" class="w-full border p-2 mb-2 rounded">
+      <textarea id="post-content" class="w-full border p-2 mb-2 rounded" rows="3"></textarea>
+      <input type="file" id="post-image" accept="image/*" class="mb-2">
+      <button id="post-btn" class="w-full bg-blue-600 text-white py-2 rounded"></button>
+    </div>
+
+    <!-- Feed -->
+    <h2 class="font-bold text-xl mb-2" data-en="📰 Latest News" data-rw="📰 Amakuru Agezweho"></h2>
+    <div id="feed"></div>
+  </div>
+
+<script type="module">
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+  import { getAuth, GoogleAuthProvider, signInWithPopup, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+  import { getFirestore, collection, addDoc, query, orderBy, onSnapshot, serverTimestamp, doc, setDoc, updateDoc, arrayUnion, arrayRemove, getDoc } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+  import { getStorage, ref, uploadBytes, getDownloadURL } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-storage.js";
+
+  // 1. PASTE YOUR FIREBASE CONFIG
+  const firebaseConfig = {
+    apiKey: "YOUR_API_KEY",
+    authDomain: "rwaconnect-v3.firebaseapp.com",
+    projectId: "rwaconnect-v3",
+    storageBucket: "rwaconnect-v3.appspot.com",
+    messagingSenderId: "YOUR_SENDER_ID",
+    appId: "YOUR_APP_ID"
+  };
+
+  const app = initializeApp(firebaseConfig);
+  const auth = getAuth();
+  const db = getFirestore();
+  const storage = getStorage();
+  const provider = new GoogleAuthProvider();
+  let currentUser = null;
+  let currentLang = 'rw';
+
+  // LANGUAGE
+  const texts = {
+    en: {login:"Login", logout:"Logout", post:"Post", title:"Post title", content:"Write your story...", settings:"Settings"},
+    rw: {login:"Sohoka", logout:"Sohoka", post:"Ohereza Inkuru", title:"Umutwe w'inkuru", content:"Andika inkuru yawe...", settings:"Igenamiterere"}
+  }
+  function setLang(lang){
+    currentLang = lang;
+    document.getElementById('post-title').placeholder = texts[lang].title;
+    document.getElementById('post-content').placeholder = texts[lang].content;
+    document.getElementById('post-btn').innerText = texts[lang].post;
+    document.getElementById('settings-btn').innerText = texts[lang].settings;
+  }
+  window.setLang = setLang;
+
+  // LOGIN
+  document.getElementById('login-btn').onclick = async () => {
+    if(currentUser){ await signOut(auth); } 
+    else { await signInWithPopup(auth, provider); }
+  }
+
+  // SETTINGS - LINK TO GOOGLE PASSWORD
+  document.getElementById('settings-btn').onclick = () => {
+    alert(currentLang==='en'?"To change password, go to your Google Account":"Kugira ngo uhindure ijambo ry'ibanga, jya kuri Konti yawe ya Google");
+    window.open("https://myaccount.google.com/security", "_blank");
+  }
+
+  onAuthStateChanged(auth, async (user) => {
+    currentUser = user;
+    if(user){
+      document.getElementById('post-box').classList.remove('hidden');
+      document.getElementById('settings-btn').classList.remove('hidden');
+      document.getElementById('profile-pic').src = user.photoURL;
+      document.getElementById('profile-pic').classList.remove('hidden');
+      document.getElementById('login-btn').innerText = texts[currentLang].logout;
+      document.getElementById('user-info').innerText = user.displayName;
+      await setDoc(doc(db, "users", user.uid), {name: user.displayName, photo: user.photoURL}, {merge: true});
+    } else {
+      document.getElementById('post-box').classList.add('hidden');
+      document.getElementById('settings-btn').classList.add('hidden');
+      document.getElementById('profile-pic').classList.add('hidden');
+      document.getElementById('login-btn').innerText = texts[currentLang].login;
+      document.getElementById('user-info').innerText = '';
+    }
+  });
+
+  // POST WITH IMAGE UPLOAD
+  document.getElementById('post-btn').onclick = async () => {
+    const title = document.getElementById('post-title').value;
+    const content = document.getElementById('post-content').value;
+    const file = document.getElementById('post-image').files[0];
+    let imageUrl = "";
+    
+    if(file){
+      const storageRef = ref(storage, `posts/${currentUser.uid}/${Date.now()}`);
+      const snap = await uploadBytes(storageRef, file);
+      imageUrl = await getDownloadURL(snap.ref);
+    }
+
+    await addDoc(collection(db, "posts"), {
+      title, content, imageUrl, uid: currentUser.uid, 
+      author: currentUser.displayName, photo: currentUser.photoURL,
+      createdAt: serverTimestamp(), likes: [], comments: []
+    });
+    document.getElementById('post-title').value = '';
+    document.getElementById('post-content').value = '';
+  }
+
+  // SHOW POSTS + LIKE + COMMENT + SHARE
+  const q = query(collection(db, "posts"), orderBy("createdAt", "desc"));
+  onSnapshot(q, (snapshot) => {
+    document.getElementById('feed').innerHTML = '';
+    snapshot.forEach(docSnap => {
+      const p = docSnap.data();
+      const id = docSnap.id;
+      const liked = p.likes?.includes(currentUser?.uid);
+      document.getElementById('feed').innerHTML += `
+        <div class="bg-white p-4 rounded shadow mb-3">
+          <div class="flex items-center gap-2 mb-2">
+            <img src="${p.photo}" class="w-10 h-10 rounded-full">
+            <h3 class="font-bold">${p.author}</h3>
+          </div>
+          <h4 class="font-bold text-blue-700">${p.title}</h4>
+          <p class="mt-1">${p.content}</p>
+          ${p.imageUrl? `<img src="${p.imageUrl}" class="w-full rounded mt-2">` : ''}
+          
+          <div class="flex gap-4 mt-3 text-sm">
+            <button onclick="likePost('${id}', ${liked})" class="text-blue-600">${liked? '❤️ Liked' : '🤍 Like'} (${p.likes?.
